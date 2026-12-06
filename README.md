@@ -1,19 +1,43 @@
 # Bengali TTS
 
-A lightweight Python CLI and library for converting Bengali text into natural-sounding WAV audio using the Google Gemini Interactions API (`v1beta`).
+[![CI](https://github.com/tk-t0n0y/bengali-tts/actions/workflows/ci.yml/badge.svg)](https://github.com/tk-t0n0y/bengali-tts/actions/workflows/ci.yml)
+
+A modular Python CLI and library for converting Bengali text into natural-sounding WAV audio using the Google Gemini Interactions API (`v1beta`), featuring **multi-API-key rotation** and **cooldown-aware rate-limit utilization**.
 
 ## Features
 
-- **Natural Bengali Pronunciation**: Uses Gemini TTS (`gemini-3.8-flash-tts` by default) with configurable voice and style instructions.
-- **Automatic Paragraph Chunking**: Splits long Bengali documents along paragraph boundaries (`\n\n`) under a `3500`-character limit (`_chunk_text`).
-- **Seamless Multi-Chunk WAV Stitching**: Merges multiple synthesized chunks into a single continuous `.wav` file using Python's built-in `wave` module.
-- **Rate-Limit Resilience**: Automatically retries `RateLimitError` responses (up to `4` attempts with `65s` backoff) and spaces multi-chunk requests by `62s` to stay within Free Tier TPM limits.
-- **CLI & Python API**: Run directly from the terminal (`--text`, `--file`, or interactive prompt) or import `synthesize_bengali()` in Python scripts.
+- **Multi-API Key Pool & Zero-Wait Rotation**: Configure multiple Gemini API keys (`GEMINI_API_KEYS`, `GEMINI_API_KEY_1..N`, `GEMINI_API_KEY`, or `--keys`). When one key hits a rate limit (`429`) or per-key spacing window, requests immediately rotate to the next ready key instead of blocking for `62s–65s`.
+- **Minimal-Wait Cooldown Scheduling**: If all keys are temporarily cooling down, `ApiKeyPool` sleeps only the exact remaining seconds until the earliest key becomes ready.
+- **Bengali-Aware Chunking**: Splits long texts along paragraph boundaries (`\n\n`) and oversized paragraphs along Bengali (`।`) and sentence punctuation (`?`, `!`, `.`) under `3500` characters.
+- **Seamless WAV Stitching**: Merges multi-chunk PCM audio frames into a single `.wav` file with automatic parent directory creation.
+- **Dry-Run & Safe Logging**: Preview chunk counts and loaded key counts via `--dry-run`; all logs mask API keys (`***last4`).
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["Input Text / UTF-8 File"] --> B["_chunk_text (max_chars=3500)"]
+    B --> C["ApiKeyPool.acquire()"]
+    C --> D{"Ready key available?"}
+    D -- Yes --> E["Select least-recently-used ready key"]
+    D -- No --> F["Sleep exact remaining cooldown of earliest key"]
+    F --> E
+    E --> G["Gemini Interactions API (v1beta)"]
+    G --> H{"Response OK?"}
+    H -- "200 Audio" --> I["Mark key used (chunk_delay)"]
+    H -- "429 RateLimitError" --> J["Mark key cooldown & rotate"]
+    J --> C
+    I --> K{"More chunks?"}
+    K -- Yes --> C
+    K -- No --> L["Stitch PCM WAV frames -> output.wav"]
+```
+
+For full module boundaries, task specs, and development rules, see [docs/architecture.md](docs/architecture.md), [tasks/tasks.md](tasks/tasks.md), [status.md](status.md), and [.cursorrules](.cursorrules).
 
 ## Prerequisites
 
 - Python 3.10+
-- A Google Gemini API key (`GEMINI_API_KEY`)
+- One or more Google Gemini API keys
 
 ## Installation
 
@@ -26,7 +50,7 @@ A lightweight Python CLI and library for converting Bengali text into natural-so
 
 2. Create and activate a virtual environment:
 
-   - **Windows (Command Prompt / PowerShell)**:
+   - **Windows**:
      ```bat
      python -m venv .venv
      .venv\Scripts\activate
@@ -37,23 +61,20 @@ A lightweight Python CLI and library for converting Bengali text into natural-so
      source .venv/bin/activate
      ```
 
-3. Install dependencies:
+3. Install dependencies (or install as an editable CLI package):
 
    ```bash
    pip install -r requirements.txt
    ```
 
-4. Configure your API key:
+4. Configure one or more API keys in `.env`:
 
-   - **Windows**:
-     ```bat
-     copy .env.example .env
-     ```
-   - **Linux / macOS**:
-     ```bash
-     cp .env.example .env
-     ```
-   Then edit `.env` and set `GEMINI_API_KEY`.
+   ```bat
+   copy .env.example .env
+   ```
+   ```env
+   GEMINI_API_KEYS=key1,key2,key3
+   ```
 
 ## Usage
 
@@ -65,27 +86,19 @@ Synthesize inline Bengali text:
 python bengali_tts.py --text "বাংলাদেশে আপনাকে স্বাগতম।" --out welcome.wav
 ```
 
-Synthesize from a UTF-8 `.txt` file:
-
-```bash
-python bengali_tts.py --file efficiency_idea.txt --out efficiency_idea.wav
-```
-
-Customize voice, style, and model:
+Synthesize a long Bengali script using multiple API keys from `.env` or `--keys`:
 
 ```bash
 python bengali_tts.py ^
-  --file ex_ante_ex_post.txt ^
-  --out ex_ante_ex_post.wav ^
-  --voice Kore ^
-  --style "calm, clear, academic Bengali narration" ^
-  --model gemini-3.8-flash-tts
+  --file marginal_analysis.txt ^
+  --out marginal_analysis.wav ^
+  --keys "AIzaKey1,AIzaKey2,AIzaKey3"
 ```
 
-Interactive mode (prompts for Bengali text when neither `--text` nor `--file` is passed):
+Preview chunking and loaded keys without calling the API:
 
 ```bash
-python bengali_tts.py --out output.wav
+python bengali_tts.py --file marginal_analysis.txt --dry-run
 ```
 
 ### CLI Options
@@ -98,6 +111,12 @@ python bengali_tts.py --out output.wav
 | `--voice` | `-v` | `Kore` | Gemini TTS voice name |
 | `--style` | `-s` | `clear, natural, and expressive Bengali pronunciation` | Speech style instruction |
 | `--model` | `-m` | `gemini-3.8-flash-tts` | Gemini TTS model name |
+| `--keys` | `-k` | env keys | Comma-separated Gemini API keys |
+| `--cooldown` | — | `65.0` | Cooldown seconds after `429 RateLimitError` per key |
+| `--chunk-delay` | — | `62.0` | Minimum spacing seconds before reusing the same key |
+| `--max-retries` | — | `4` | Max retry rounds per key on rate-limit errors |
+| `--max-chars` | — | `3500` | Maximum characters per synthesis chunk |
+| `--dry-run` | — | `false` | Inspect chunking and key pool count without calling API |
 
 ### Python API
 
@@ -108,22 +127,18 @@ output_path = synthesize_bengali(
     text="দক্ষতার ধারণা নিয়ে আজ আমরা আলোচনা করব।",
     output_path="narration.wav",
     voice="Kore",
-    style="clear, natural, and expressive Bengali pronunciation",
-    model="gemini-3.8-flash-tts",
+    api_keys=["key1", "key2"],
 )
 print(f"Saved audio to: {output_path.resolve()}")
 ```
 
 ## Sample Texts
 
-The repository includes sample Bengali narration scripts ready to test with `--file`:
-
 - `efficiency_idea.txt` & `efficiency_part2.txt` — *দক্ষতার ধারণা (The Idea of Efficiency)*
 - `ex_ante_ex_post.txt` & `ex_ante_ex_post_part2.txt` — *এক্স অ্যান্টে এবং এক্স পোস্ট (Ex Ante and Ex Post)*
+- `marginal_analysis.txt` — *প্রান্তিক বিশ্লেষণ (Marginal Analysis)* (long-form multi-chunk benchmark text)
 
 ## Testing
-
-Run the unit test suite (uses mocks, no live API calls required):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -133,18 +148,23 @@ python -m unittest discover -s tests -v
 
 ```text
 bengali-tts/
-├── bengali_tts.py              # CLI entrypoint and synthesize_bengali() implementation
-├── requirements.txt            # Python dependencies (google-genai, python-dotenv)
-├── .env.example                # Environment variable template (GEMINI_API_KEY)
-├── .gitignore                  # Ignores .venv/, .env, __pycache__/, and *.wav outputs
+├── .cursorrules                # AI-assisted engineering & TDD rules
+├── .env.example                # Multi-key environment template
+├── .github/workflows/ci.yml    # Multi-version Python CI workflow
+├── .gitignore                  # Ignores .venv/, .env, __pycache__/, *.wav
 ├── LICENSE                     # MIT License
-├── README.md                   # Project documentation
+├── README.md                   # Documentation & architecture diagram
+├── pyproject.toml              # Package metadata & bengali-tts console script
+├── requirements.txt            # Runtime dependencies
+├── status.md                   # Project tracking & design decisions
+├── bengali_tts.py              # Chunking, synthesis orchestration, WAV stitching, CLI
+├── key_pool.py                 # Multi-API key discovery & cooldown rotation pool
+├── docs/architecture.md        # System architecture & Mermaid flow
+├── tasks/tasks.md              # Task breakdown & acceptance criteria
 ├── tests/
-│   └── test_bengali_tts.py     # Unit tests for chunking, WAV stitching, and CLI
-├── efficiency_idea.txt         # Sample Bengali text (Part 1)
-├── efficiency_part2.txt        # Sample Bengali text (Part 2)
-├── ex_ante_ex_post.txt         # Sample Bengali text (Part 1)
-└── ex_ante_ex_post_part2.txt   # Sample Bengali text (Part 2)
+│   ├── test_bengali_tts.py     # Chunking, multi-key failover, WAV stitching, CLI tests
+│   └── test_key_pool.py        # Key discovery, masking, and cooldown scheduling tests
+└── *.txt                       # Sample Bengali narration scripts
 ```
 
 ## License

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bengali-tts"
+version = "2.0.0"
+description = "Bengali Text-to-Speech CLI and library powered by Google Gemini Interactions API with multi-key rate-limit rotation"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Torykuzzaman Tonoy" }]
+dependencies = [
+  "google-genai>=2.25.0",
+  "python-dotenv>=1.0.0",
+]
+
+[project.scripts]
+bengali-tts = "bengali_tts:main"
+
+[tool.setuptools]
+py-modules = ["bengali_tts", "key_pool"]

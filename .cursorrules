@@ -1,0 +1,22 @@
+# Cursor AI Development Rules — Bengali TTS
+
+Follow these engineering rules for all changes in `bengali-tts`:
+
+1. **Architecture First**:
+   - Keep concerns strictly separated:
+     - `key_pool.py`: API key loading, cooldown state, and rate-limit rotation logic (zero `google-genai` SDK coupling).
+     - `bengali_tts.py`: Text chunking, Gemini Interactions API invocation, WAV stitching, and CLI.
+   - Update `docs/architecture.md`, `tasks/tasks.md`, and `status.md` whenever module boundaries or public APIs change.
+
+2. **Test-Driven Development (TDD)**:
+   - Write or update unit tests in `tests/` before or alongside implementation changes.
+   - Never rely on live network calls in automated tests; inject clocks (`time_fn`), sleepers (`sleep_fn`), and mock clients.
+
+3. **Security & Secrets**:
+   - Never log, print, or commit full API keys (`GEMINI_API_KEY*`). Only display masked identifiers (e.g., `key#1 (***abcd)`).
+   - Keep `.env`, `.venv/`, and `*.wav` out of version control via `.gitignore`.
+
+4. **Code Quality**:
+   - Use full Python 3.10+ type hints and concise docstrings.
+   - Keep functions small, single-purpose, and free of duplicated logic.
+   - Ensure UTF-8 encoding on all file reads/writes (`encoding="utf-8"`).
